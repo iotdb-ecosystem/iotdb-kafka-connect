@@ -1,57 +1,93 @@
 # Kafka Connect Sink for IoTDB
 
-A Kafka Connect sink that writes record batches to Apache IoTDB through the Table REST v1 API and its `insertTablet` endpoint.
+English | [中文](README_ZH.md)
 
-## Requirements
+A Kafka Connect sink connector that batches Kafka records into an IoTDB Table-model database through the REST Table v1 API (`insertTablet`).
 
-- Java 8 or newer
-- A Kafka Connect worker compatible with the Connect API 3.7
-- An IoTDB 2.x server with the Table model and REST service enabled
+[![CI](https://github.com/iotdb-ecosystem/iotdb-kafka-connect/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/iotdb-ecosystem/iotdb-kafka-connect/actions/workflows/ci.yml)
 
-## Build and test
+## What it does
 
-Run the offline unit tests and build the shaded plugin archive:
+- Groups the records of each topic into tablets of at most `iotdb.batch.size` rows and POSTs them to `/rest/table/v1/insertTablet`.
+- Maps `iotdb.columns` (`name:type:category`) onto table columns; `TAG` and `ATTRIBUTE` columns must be `STRING` and `time` is reserved.
+- Creates the database and table with `CREATE DATABASE IF NOT EXISTS` and `CREATE TABLE IF NOT EXISTS` through `/rest/table/v1/nonQuery` when `iotdb.auto.create=true`.
+- Retries transport failures up to `iotdb.max.retries`; a server-side error fails the task instead of dropping the batch.
+
+## Compatibility
+
+| IoTDB version | Data model | Protocol | JDK |
+|---|---|---|---|
+| 2.x | Table | HTTP REST, Table v1 (`/rest/table/v1/insertTablet`, `/rest/table/v1/nonQuery`) | Java 8 or newer |
+
+- Kafka Connect API 3.7 (`connect-api` 3.7.0) is supplied by the worker and is not bundled in the archive.
+- Requests use HTTP Basic authentication and a per-request timeout (`iotdb.timeout.ms`).
+
+## Build
+
+Prerequisites: a JDK 8 or newer and Maven 3.8 or newer. CI builds with Temurin 8.
 
 ```sh
-mvn test
-mvn package
+git clone https://github.com/iotdb-ecosystem/iotdb-kafka-connect.git
+cd iotdb-kafka-connect
+mvn -B -ntp verify
 ```
 
-The build produces `target/kafka-connect-iotdb.jar`. The Kafka Connect API is supplied by the worker; the remaining runtime libraries are included in the archive.
+The build produces the shaded plugin archive `target/kafka-connect-iotdb.jar`; every runtime library except the Connect API is inside that archive.
 
-To install the plugin, place the archive in a dedicated directory under the worker's `plugin.path`, then restart the worker. Submit the connector configuration through the worker's connector management endpoint.
+## Test
 
-## Connector configuration
+```sh
+mvn -B -ntp verify
+```
 
-The sample configuration is in `config/connect-iotdb.properties`. It expects JSON records with `ts`, `device`, `site`, `current`, and `voltage` fields. Replace the endpoint, credentials, database, and topic for your deployment. Keep the password in a worker-supported secret provider rather than committing it to a configuration file.
+The unit tests start a local HTTP server, so no Kafka worker and no IoTDB instance are needed; this is exactly the command CI runs. The live round-trip test `IoTDBRoundTripTest` runs only when `IOTDB_TEST_URL`, `IOTDB_TEST_USER` and `IOTDB_TEST_PASSWORD` point at an isolated server, and is skipped otherwise.
+
+## Configuration
+
+| Key | Default | Meaning |
+|---|---|---|
+| `iotdb.url` | required | Base URL of the IoTDB REST service |
+| `iotdb.user`, `iotdb.password` | required | Basic-auth credentials |
+| `iotdb.database` | required | Target table-model database |
+| `iotdb.table` | required | Target table |
+| `iotdb.columns` | required | Comma-separated `name:type:category` columns |
+| `iotdb.time.field` | `ts` | JSON field holding the timestamp; empty uses the Kafka record timestamp |
+| `iotdb.timestamp.precision` | `ms` | `ms`, `us` or `ns`, matching the server |
+| `iotdb.auto.create` | `false` | Create the database and table when absent |
+| `iotdb.batch.size` | `250` | Maximum rows per tablet (1-10000) |
+| `iotdb.timeout.ms` | `10000` | Connect and read timeout per request |
+| `iotdb.max.retries` | `2` | Retries per request after transport errors |
+| `iotdb.retry.backoff.ms` | `250` | Delay between retries |
 
 ```properties
 name=iotdb-sink
 connector.class=io.github.wendaoji.iotdb.IoTDBSinkConnector
 tasks.max=1
 topics=measurements
-
 iotdb.url=https://localhost:18080
 iotdb.user=root
-iotdb.password=<secret>
+iotdb.password=replace-with-secret
 iotdb.database=telemetry
 iotdb.table=meters
-iotdb.columns=device:STRING:TAG,site:STRING:ATTRIBUTE,current:DOUBLE:FIELD,voltage:INT32:FIELD
-iotdb.time.field=ts
-iotdb.timestamp.precision=ms
-iotdb.auto.create=false
-iotdb.batch.size=250
-iotdb.timeout.ms=10000
-iotdb.max.retries=2
-iotdb.retry.backoff.ms=250
+iotdb.columns=device:STRING:TAG,current:DOUBLE:FIELD
 ```
 
-Set `iotdb.auto.create=true` to create the database and table when absent. Otherwise, create them before starting the connector. The table uses `time` as its timestamp column; configured `iotdb.columns` entries define the remaining table columns as comma-separated `name:type:category` values. Supported types are `STRING`, `TEXT`, `BOOLEAN`, `INT32`, `INT64`, `FLOAT`, `DOUBLE`, `TIMESTAMP`, and `DATE`; categories are `TAG`, `ATTRIBUTE`, and `FIELD`. `TAG` and `ATTRIBUTE` columns must use `STRING`, and at least one `FIELD` is required.
+Records may be JSON text, JSON bytes, maps or Connect `Struct` values. Column types are `STRING`, `TEXT`, `BOOLEAN`, `INT32`, `INT64`, `FLOAT`, `DOUBLE`, `TIMESTAMP` and `DATE`; at least one `FIELD` is required.
 
-Records may be JSON text, JSON bytes, maps, or Kafka Connect `Struct` values. A `TAG` value must be present; nullable attributes and fields are written as null. When `iotdb.time.field` is empty, the Kafka record timestamp is used. Otherwise, the configured field must contain an integer in the selected precision or an ISO-8601 instant that aligns with that precision. Supported precision values are `ms`, `us`, and `ns`.
+## Usage
 
-Rows are sent in tablets of up to `iotdb.batch.size`. `iotdb.timeout.ms` bounds each HTTP connection and response wait. Transport failures are retried up to `iotdb.max.retries`, with `iotdb.retry.backoff.ms` between attempts. Server-side errors and invalid records fail the task rather than being silently discarded. Kafka Connect may replay a batch after task recovery; use stable timestamps and keys appropriate for your ingestion flow.
+```sh
+mkdir -p /opt/kafka/plugins/iotdb
+cp target/kafka-connect-iotdb.jar /opt/kafka/plugins/iotdb/
+# add /opt/kafka/plugins/iotdb to plugin.path in the worker configuration, then:
+connect-standalone.sh config/connect-standalone.properties config/connect-iotdb.properties
+```
 
-## Verification
+## Project status
 
-The default suite uses a local HTTP test server and requires no running IoTDB instance. To enable the live round-trip test, set `IOTDB_TEST_URL`, `IOTDB_TEST_USER`, and `IOTDB_TEST_PASSWORD` to an isolated test service before running `mvn test`.
+Upstream candidate. Intended for `connectors/` in apache/iotdb-extras; maintainers of apache/iotdb-extras are welcome to adopt this code — open an issue and we will transfer or co-maintain it.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
+
