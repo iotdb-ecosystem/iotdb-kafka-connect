@@ -16,11 +16,13 @@ import static org.apache.kafka.common.config.ConfigDef.Type.*;
 
 final class SinkSettings extends AbstractConfig {
     static final ConfigDef DEF = new ConfigDef()
-        .define("iotdb.url", STRING, HIGH, "Base URL of the IoTDB Table REST service")
+        .define("iotdb.url", STRING, HIGH, "Base URL of the IoTDB REST service")
         .define("iotdb.user", STRING, HIGH, "IoTDB user")
         .define("iotdb.password", PASSWORD, HIGH, "IoTDB password")
-        .define("iotdb.database", STRING, HIGH, "Table database")
-        .define("iotdb.table", STRING, HIGH, "Target table")
+        .define("iotdb.model", STRING, "table", ConfigDef.ValidString.in("tree", "table"), MEDIUM, "IoTDB data model")
+        .define("iotdb.database", STRING, HIGH, "Table database or root-qualified Tree database path")
+        .define("iotdb.table", STRING, "", MEDIUM, "Target Table table")
+        .define("iotdb.device", STRING, "", MEDIUM, "Relative Tree device path")
         .define("iotdb.columns", LIST, HIGH, "Comma-separated name:type:category columns")
         .define("iotdb.time.field", STRING, "ts", MEDIUM, "Time field, or empty to use the Kafka record timestamp")
         .define("iotdb.timestamp.precision", STRING, "ms", ConfigDef.ValidString.in("ms", "us", "ns"), MEDIUM, "Server timestamp precision")
@@ -50,7 +52,8 @@ final class SinkSettings extends AbstractConfig {
         }
     }
     final URI base;
-    final String database, table, timeField;
+    final String database, table, device, timeField;
+    final boolean treeModel;
     final int ticksPerSecond;
     final List<Column> columns = new ArrayList<>();
 
@@ -62,8 +65,16 @@ final class SinkSettings extends AbstractConfig {
                 || base.getUserInfo() != null || base.getQuery() != null || base.getFragment() != null)
             throw new ConfigException("iotdb.url must be an HTTP(S) base URL without credentials, query or fragment");
         if (getString("iotdb.user").isEmpty() || getString("iotdb.user").contains(":")) throw new ConfigException("Invalid iotdb.user");
-        database = identifier(getString("iotdb.database"));
-        table = identifier(getString("iotdb.table"));
+        treeModel = getString("iotdb.model").equals("tree");
+        if (treeModel) {
+            database = treePath(getString("iotdb.database"), true);
+            device = treePath(getString("iotdb.device"), false);
+            table = "";
+        } else {
+            database = identifier(getString("iotdb.database"));
+            table = identifier(getString("iotdb.table"));
+            device = "";
+        }
         timeField = getString("iotdb.time.field");
         String precision = getString("iotdb.timestamp.precision");
         ticksPerSecond = precision.equals("ms") ? 1000 : precision.equals("us") ? 1000000 : 1000000000;
@@ -72,6 +83,7 @@ final class SinkSettings extends AbstractConfig {
         for (String spec : getList("iotdb.columns")) {
             Column col = new Column(spec);
             if (!names.add(col.name)) throw new ConfigException("Duplicate IoTDB column: " + col.name);
+            if (treeModel && col.category != Category.FIELD) throw new ConfigException("Tree model columns must use the FIELD category");
             columns.add(col);
             hasField |= col.category == Category.FIELD;
         }
@@ -82,6 +94,19 @@ final class SinkSettings extends AbstractConfig {
         if (!name.matches("[a-zA-Z_][a-zA-Z_0-9]*")) throw new ConfigException("Invalid IoTDB identifier: " + name);
         return name.toLowerCase(Locale.ROOT);
     }
+    private static String treePath(String path, boolean rootRequired) {
+        String[] parts = path.split("\\.", -1);
+        int start = rootRequired ? 1 : 0;
+        if (rootRequired && (parts.length < 2 || !parts[0].equals("root")))
+            throw new ConfigException("Tree database must be a root-qualified path");
+        if (!rootRequired && parts.length == 0) throw new ConfigException("Tree device path is required");
+        for (int i = start; i < parts.length; i++) {
+            if (!parts[i].matches("[a-zA-Z_][a-zA-Z_0-9]*")) throw new ConfigException("Invalid Tree path: " + path);
+        }
+        return path;
+    }
+    String treeDeviceId() { return database + "." + device; }
+    String treeTimeseriesPath(Column column) { return treeDeviceId() + "." + column.name; }
     String tableDDL() {
         StringJoiner fields = new StringJoiner(", ");
         for (Column col : columns) fields.add("\"" + col.name + "\" " + col.type + " " + col.category);

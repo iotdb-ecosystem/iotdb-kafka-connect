@@ -68,6 +68,42 @@ class IoTDBSinkTest {
         assertEquals(JSON.readTree("[[\"b\",null,null,4]]"), requests.get(3).get("values"));
     }
 
+    @Test void writesTreeTabletToConfiguredDevice() throws Exception {
+        props.put("iotdb.model", "tree");
+        props.put("iotdb.database", "root.factory");
+        props.put("iotdb.table", "");
+        props.put("iotdb.device", "workshop.sensor1");
+        props.put("iotdb.columns", "temperature:DOUBLE:FIELD,active:BOOLEAN:FIELD");
+        IoTDBSinkTask task = new IoTDBSinkTask(); task.start(props);
+        task.put(Collections.singletonList(record("{\"ts\":1,\"temperature\":21.5,\"active\":true}", 0)));
+        task.stop();
+
+        assertEquals(Collections.singletonList("/rest/v1/insertTablet"), paths);
+        assertEquals("root.factory.workshop.sensor1", requests.get(0).path("deviceId").asText());
+        assertEquals(JSON.readTree("[\"temperature\",\"active\"]"), requests.get(0).get("measurements"));
+        assertEquals(JSON.readTree("[\"DOUBLE\",\"BOOLEAN\"]"), requests.get(0).get("dataTypes"));
+        assertEquals(JSON.readTree("[[21.5,true]]"), requests.get(0).get("values"));
+        assertEquals(JSON.readTree("[1]"), requests.get(0).get("timestamps"));
+    }
+
+    @Test void treeAutoCreateUsesTreeDdlAndEndpoint() throws Exception {
+        props.put("iotdb.model", "tree");
+        props.put("iotdb.database", "root.factory");
+        props.put("iotdb.table", "");
+        props.put("iotdb.device", "workshop.sensor1");
+        props.put("iotdb.columns", "temperature:DOUBLE:FIELD");
+        props.put("iotdb.auto.create", "true");
+        IoTDBSinkTask task = new IoTDBSinkTask(); task.start(props);
+        task.put(Collections.singletonList(record("{\"ts\":1,\"temperature\":21.5}", 0)));
+        task.stop();
+
+        assertEquals(Arrays.asList("/rest/v1/nonQuery", "/rest/v1/nonQuery", "/rest/v1/insertTablet"), paths);
+        assertEquals("CREATE DATABASE IF NOT EXISTS root.factory", requests.get(0).path("sql").asText());
+        assertEquals("CREATE TIMESERIES IF NOT EXISTS root.factory.workshop.sensor1.temperature WITH DATATYPE=DOUBLE",
+                requests.get(1).path("sql").asText());
+        assertFalse(requests.get(0).has("database"));
+    }
+
     @Test void kafkaTimeInMicrosecondsAndStructOnReplay() {
         props.put("iotdb.time.field", ""); props.put("iotdb.timestamp.precision", "us");
         props.put("iotdb.columns", "id:STRING:TAG,n:INT64:FIELD");

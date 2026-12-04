@@ -25,8 +25,16 @@ public final class IoTDBSinkTask extends SinkTask {
         cfg = new SinkSettings(props);
         rest = new TableRest(cfg);
         if (cfg.getBoolean("iotdb.auto.create")) {
-            rest.post("nonQuery", rest.sql("", "CREATE DATABASE IF NOT EXISTS \"" + cfg.database + "\""));
-            rest.post("nonQuery", rest.sql(cfg.database, cfg.tableDDL()));
+            if (cfg.treeModel) {
+                rest.post("nonQuery", rest.sql("", "CREATE DATABASE IF NOT EXISTS " + cfg.database));
+                for (SinkSettings.Column column : cfg.columns) {
+                    rest.post("nonQuery", rest.sql("", "CREATE TIMESERIES IF NOT EXISTS " + cfg.treeTimeseriesPath(column)
+                            + " WITH DATATYPE=" + column.type));
+                }
+            } else {
+                rest.post("nonQuery", rest.sql("", "CREATE DATABASE IF NOT EXISTS \"" + cfg.database + "\""));
+                rest.post("nonQuery", rest.sql(cfg.database, cfg.tableDDL()));
+            }
         }
     }
 
@@ -53,14 +61,25 @@ public final class IoTDBSinkTask extends SinkTask {
     }
 
     private ObjectNode newBatch() {
-        ObjectNode batch = JSON.createObjectNode().put("database", cfg.database).put("table", cfg.table);
-        ArrayNode names = batch.putArray("column_names");
-        ArrayNode types = batch.putArray("data_types");
-        ArrayNode categories = batch.putArray("column_categories");
-        for (SinkSettings.Column col : cfg.columns) {
-            names.add(col.name);
-            types.add(col.type.name());
-            categories.add(col.category.name());
+        ObjectNode batch = JSON.createObjectNode();
+        if (cfg.treeModel) {
+            batch.put("deviceId", cfg.treeDeviceId()).put("isAligned", false);
+            ArrayNode measurements = batch.putArray("measurements");
+            ArrayNode dataTypes = batch.putArray("dataTypes");
+            for (SinkSettings.Column col : cfg.columns) {
+                measurements.add(col.name);
+                dataTypes.add(col.type.name());
+            }
+        } else {
+            batch.put("database", cfg.database).put("table", cfg.table);
+            ArrayNode names = batch.putArray("column_names");
+            ArrayNode types = batch.putArray("data_types");
+            ArrayNode categories = batch.putArray("column_categories");
+            for (SinkSettings.Column col : cfg.columns) {
+                names.add(col.name);
+                types.add(col.type.name());
+                categories.add(col.category.name());
+            }
         }
         batch.putArray("timestamps");
         batch.putArray("values");

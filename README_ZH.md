@@ -2,22 +2,22 @@
 
 [English](README.md) | 中文
 
-一个 Kafka Connect sink 连接器，通过 REST Table v1 API（`insertTablet`）把 Kafka 记录批量写入 IoTDB 的 Table 模型数据库。
+一个 Kafka Connect sink 连接器，通过对应的 REST tablet API 将 Kafka 记录批量写入 IoTDB Tree 或 Table 模型。
 
 [![CI](https://github.com/iotdb-ecosystem/iotdb-kafka-connect/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/iotdb-ecosystem/iotdb-kafka-connect/actions/workflows/ci.yml)
 
 ## 功能说明
 
-- 把每个 topic 的记录合并成最多 `iotdb.batch.size` 行的 tablet，并 POST 到 `/rest/table/v1/insertTablet`。
-- 把 `iotdb.columns`（`名称:类型:类别`）映射到表列；`TAG` 与 `ATTRIBUTE` 列必须是 `STRING`，`time` 为保留字。
-- 当 `iotdb.auto.create=true` 时，通过 `/rest/table/v1/nonQuery` 执行 `CREATE DATABASE IF NOT EXISTS` 与 `CREATE TABLE IF NOT EXISTS` 创建数据库和表。
+- 把记录合并成最多 `iotdb.batch.size` 行的 tablet，并根据 `iotdb.model` 选择写入接口（默认为 `table`）。
+- Table 模式使用 `/rest/table/v1/insertTablet`，Tree 模式使用 `/rest/v1/insertTablet`；Tree 批次写入配置的设备路径，且列类别必须全部为 `FIELD`。
+- 当 `iotdb.auto.create=true` 时，通过所选模式的 `nonQuery` 接口创建 Table schema，或创建 Tree 数据库及测点。
 - 传输错误最多重试 `iotdb.max.retries` 次；服务端错误会让 task 失败，而不是静默丢弃这一批数据。
 
 ## 兼容性
 
 | IoTDB 版本 | 数据模型 | 协议 | JDK |
 |---|---|---|---|
-| 2.x | Table | HTTP REST，Table v1（`/rest/table/v1/insertTablet`、`/rest/table/v1/nonQuery`） | Java 8 及以上 |
+| 2.x | Tree 与 Table | HTTP REST（`/rest/v1/insertTablet`、`/rest/v1/nonQuery`、`/rest/table/v1/insertTablet`、`/rest/table/v1/nonQuery`） | Java 8 及以上 |
 
 - Kafka Connect API 3.7（`connect-api` 3.7.0）由 worker 提供，不打入归档包。
 - 请求使用 HTTP Basic 认证，并按 `iotdb.timeout.ms` 设置单次请求超时。
@@ -48,8 +48,10 @@ mvn -B -ntp verify
 |---|---|---|
 | `iotdb.url` | 必填 | IoTDB REST 服务的基础 URL |
 | `iotdb.user`、`iotdb.password` | 必填 | Basic 认证凭据 |
-| `iotdb.database` | 必填 | 目标 Table 模型数据库 |
-| `iotdb.table` | 必填 | 目标表 |
+| `iotdb.model` | `table` | `table` 或 `tree` |
+| `iotdb.database` | 必填 | Table 数据库，或 Tree 模式的 root 限定路径，例如 `root.factory` |
+| `iotdb.table` | 空 | Table 模式下必填的目标表 |
+| `iotdb.device` | 空 | Tree 模式下必填的相对设备路径，例如 `workshop.sensor1` |
 | `iotdb.columns` | 必填 | 逗号分隔的 `名称:类型:类别` 列定义 |
 | `iotdb.time.field` | `ts` | 保存时间戳的 JSON 字段；留空则使用 Kafka 记录时间戳 |
 | `iotdb.timestamp.precision` | `ms` | `ms`、`us` 或 `ns`，需与服务端一致 |
@@ -67,12 +69,15 @@ topics=measurements
 iotdb.url=https://localhost:18080
 iotdb.user=root
 iotdb.password=replace-with-secret
+iotdb.model=table
 iotdb.database=telemetry
 iotdb.table=meters
 iotdb.columns=device:STRING:TAG,current:DOUBLE:FIELD
 ```
 
 记录可以是 JSON 文本、JSON 字节、Map 或 Connect `Struct`。列类型支持 `STRING`、`TEXT`、`BOOLEAN`、`INT32`、`INT64`、`FLOAT`、`DOUBLE`、`TIMESTAMP` 与 `DATE`；至少要有一个 `FIELD`。
+
+Tree 模式请设置 `iotdb.model=tree`，将 `iotdb.database` 设为类似 `root.factory` 的 root 限定路径，将 `iotdb.device` 设为相对设备路径，保持 `iotdb.table` 为空，并将 `iotdb.columns` 中每列的类别设为 `FIELD`。
 
 ## 使用
 

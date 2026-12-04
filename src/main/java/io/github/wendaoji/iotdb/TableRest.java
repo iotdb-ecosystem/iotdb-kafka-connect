@@ -25,7 +25,9 @@ final class TableRest {
     }
 
     ObjectNode sql(String database, String sql) {
-        return JSON.createObjectNode().put("database", database).put("sql", sql);
+        ObjectNode request = JSON.createObjectNode().put("sql", sql);
+        if (!settings.treeModel) request.put("database", database);
+        return request;
     }
 
     JsonNode post(String operation, ObjectNode request) {
@@ -46,7 +48,8 @@ final class TableRest {
     }
 
     private JsonNode send(String operation, byte[] body) throws IOException {
-        HttpURLConnection http = (HttpURLConnection) settings.base.resolve("rest/table/v1/" + operation).toURL().openConnection();
+        String api = settings.treeModel ? "rest/v1/" : "rest/table/v1/";
+        HttpURLConnection http = (HttpURLConnection) settings.base.resolve(api + operation).toURL().openConnection();
         try {
             http.setRequestMethod("POST");
             http.setInstanceFollowRedirects(false);
