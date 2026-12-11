@@ -87,10 +87,6 @@ connect-standalone.sh config/connect-standalone.properties config/connect-iotdb.
 
 Upstream candidate. Intended for `connectors/` in apache/iotdb-extras; maintainers of apache/iotdb-extras are welcome to adopt this code — open an issue and we will transfer or co-maintain it.
 
-## Provenance
-
-This project is the Apache IoTDB counterpart of [`wendaoji/kafka-connect-tdengine`](https://github.com/wendaoji/kafka-connect-tdengine), a TDengine connector integration. Upstream is licensed under Apache-2.0; any upstream code adapted for IoTDB remains under that license. Attribution is recorded in [NOTICE](NOTICE).
-
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

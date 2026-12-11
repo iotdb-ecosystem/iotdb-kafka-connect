@@ -87,10 +87,6 @@ connect-standalone.sh config/connect-standalone.properties config/connect-iotdb.
 
 上游候选项目。计划进入 apache/iotdb-extras 的 `connectors/` 目录；apache/iotdb-extras 的维护者欢迎接收本代码——请提交 issue，我们会转移代码或共同维护。
 
-## 上游来源
-
-本项目是 [`wendaoji/kafka-connect-tdengine`](https://github.com/wendaoji/kafka-connect-tdengine) 的 Apache IoTDB 对应实现，该上游是面向 TDengine 的数据管道集成。上游采用 Apache-2.0 协议，本项目改编自上游的部分沿用该协议，署名见 [NOTICE](NOTICE)。
-
 ## 许可证
 
 Apache-2.0，详见 [LICENSE](LICENSE)。
